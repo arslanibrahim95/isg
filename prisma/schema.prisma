@@ -1,0 +1,269 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  COMPANY_ADMIN
+  SAFETY_EXPERT
+  SITE_USER
+}
+
+enum DocumentStatus {
+  DRAFT
+  PENDING_SIGNATURE
+  SIGNED
+  ARCHIVED
+}
+
+enum TrainingStatus {
+  VALID
+  EXPIRED
+  UPCOMING
+}
+
+enum BloodType {
+  A_POS
+  A_NEG
+  B_POS
+  B_NEG
+  AB_POS
+  AB_NEG
+  O_POS
+  O_NEG
+}
+
+enum PersonnelStatus {
+  ACTIVE
+  PASSIVE
+  LEFT_JOB
+}
+
+enum EducationLevel {
+  PRIMARY
+  HIGH_SCHOOL
+  UNIVERSITY
+  MASTER
+  PHD
+}
+
+
+model Company {
+  id          String   @id @default(uuid())
+  name        String
+  sgkNo       String?  @map("sgk_no")
+  taxNumber   String?  @unique @map("tax_number")
+  address     String?
+  isActive    Boolean  @default(true) @map("is_active")
+  subscriptionStatus String @default("ACTIVE") @map("subscription_status")
+  
+  users       User[]
+  personnel   Personnel[]
+  trainings   Training[]
+  inventory   Inventory[]
+  documents   Document[]
+  documentTemplates DocumentTemplate[]
+  nearMissReports NearMissReport[]
+  auditLogs       AuditLog[]
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("companies")
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  passwordHash  String
+  role          UserRole      @default(SITE_USER)
+  
+  companyId     String?   @map("company_id")
+  company       Company?  @relation(fields: [companyId], references: [id])
+  
+  // Link to Personnel profile if this user is a personnel
+  personnel     Personnel?
+  auditLogs     AuditLog[]
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+model Personnel {
+  id            String    @id @default(uuid())
+  companyId     String    @map("company_id")
+  company       Company   @relation(fields: [companyId], references: [id])
+  userId        String?   @unique
+  user          User?     @relation(fields: [userId], references: [id])
+  
+  firstName     String    @map("first_name")
+  lastName      String    @map("last_name")
+  jobTitle      String?   @map("job_title")
+  tcNo          String?   @map("tc_no") // Turkish ID Number - 11 digits
+  entryDate     DateTime? @map("entry_date")
+  bloodType     BloodType?   @map("blood_type")
+  status        PersonnelStatus @default(ACTIVE)
+  educationLevel EducationLevel? @map("education_level")
+  qrCode        String?   @map("qr_code") // URL or unique string
+  
+  trainings     TrainingParticipant[]
+  inventoryAssignments InventoryAssignment[]
+  signatureProcesses SignatureProcess[]
+  nearMissReports NearMissReport[]
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  @@unique([companyId, tcNo])
+  @@map("personnel")
+}
+
+model Training {
+  id              String   @id @default(uuid())
+  companyId       String   @map("company_id")
+  company         Company  @relation(fields: [companyId], references: [id])
+  title           String
+  date            DateTime
+  educator        String?
+  location        String?
+  description     String?
+  
+  participants    TrainingParticipant[]
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model TrainingParticipant {
+  id             String         @id @default(uuid())
+  personnelId    String
+  personnel      Personnel      @relation(fields: [personnelId], references: [id])
+  trainingId     String
+  training       Training       @relation(fields: [trainingId], references: [id], onDelete: Cascade)
+  
+  status         String         @default("Registered") // Registered, Pending_Signature, Signed, Attended, Absent
+  
+  signingToken   String?        @unique
+  signedAt       DateTime?
+  ipAddress      String?
+  deviceInfo     String?
+  
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@unique([trainingId, personnelId])
+}
+
+model Inventory {
+  id            String    @id @default(uuid())
+  companyId     String    @map("company_id")
+  company       Company   @relation(fields: [companyId], references: [id])
+  name          String
+  type          String    // PPE, Device, etc.
+  serialNumber  String?
+  status        String    @default("Available") // Available, Assigned, Maintenance
+  description   String?
+  
+  assignments   InventoryAssignment[]
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+model InventoryAssignment {
+  id           String    @id @default(uuid())
+  personnelId  String
+  personnel    Personnel @relation(fields: [personnelId], references: [id])
+  inventoryId  String
+  inventory    Inventory @relation(fields: [inventoryId], references: [id])
+  
+  assignedDate DateTime  @default(now())
+  returnDate   DateTime?
+  signatureUrl String?
+  status       String    // ASSIGNED, RETURNED, LOST
+}
+
+model DocumentTemplate {
+  id        String   @id @default(uuid())
+  companyId String   @map("company_id")
+  company   Company  @relation(fields: [companyId], references: [id])
+  name      String
+  content   String   // HTML or Markdown
+  type      String
+  
+  documents Document[]
+}
+
+model Document {
+  id            String         @id @default(uuid())
+  companyId     String         @map("company_id")
+  company       Company        @relation(fields: [companyId], references: [id])
+  templateId    String?
+  template      DocumentTemplate? @relation(fields: [templateId], references: [id])
+  
+  title         String
+  fileUrl       String?
+  status        DocumentStatus @default(DRAFT)
+  timestampHash String?
+  timestampDate DateTime?
+  
+  signatures    SignatureProcess[]
+  
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+}
+
+model SignatureProcess {
+  id          String    @id @default(uuid())
+  documentId  String
+  document    Document  @relation(fields: [documentId], references: [id])
+  signerId    String
+  signer      Personnel @relation(fields: [signerId], references: [id])
+  
+  phone       String?
+  otpCode     String?
+  isVerified  Boolean   @default(false)
+  signedAt    DateTime?
+  ipAddress   String?
+  userAgent   String?
+}
+
+model NearMissReport {
+  id          String   @id @default(uuid())
+  companyId   String   @map("company_id")
+  company     Company  @relation(fields: [companyId], references: [id])
+  reporterId  String?
+  reporter    Personnel? @relation(fields: [reporterId], references: [id])
+  
+  description String
+  photoUrl    String?
+  location    String?
+  severity    String?
+  status      String   @default("OPEN")
+  
+  createdAt   DateTime @default(now())
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  companyId   String   @map("company_id")
+  company     Company  @relation(fields: [companyId], references: [id])
+  userId      String?  @map("user_id")
+  user        User?    @relation(fields: [userId], references: [id])
+  
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String   @map("entity_id")
+  metadata    Json?
+  ipAddress   String?  @map("ip_address")
+  userAgent   String?  @map("user_agent")
+  
+  createdAt   DateTime @default(now()) @map("created_at")
+  
+  @@map("audit_logs")
+}
